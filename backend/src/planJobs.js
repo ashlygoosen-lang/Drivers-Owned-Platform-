@@ -115,7 +115,7 @@ async function closePeriods(nowMs) {
       if (refund > 0) {
         if (plan.refundAttemptAt && nowMs - Date.parse(plan.refundAttemptAt) < 30 * 60_000) continue;
         try {
-          await paystack.refund(plan.paymentReference, cents(refund));
+          await paystack.confirmedRefund(plan.paymentReference, cents(refund), 'plan:'+plan.id);
           recordPlanRefund(plan, { reference: plan.paymentReference, amountCents: cents(refund) });
           Object.assign(patch, { refundedAmount: refund, paymentStatus: used > 0 ? 'partly_refunded' : 'refunded', refundedAt: now() });
         } catch (err) {

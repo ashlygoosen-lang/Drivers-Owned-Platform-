@@ -106,10 +106,13 @@ router.post('/auth/delete-account', requireAuth, wrap(async (req, res) => {
   const active = db.find('bookings', (b) => (b.userId === u.id || b.driverId === u.id) && ['awaiting_payment', 'requested', 'accepted', 'arriving', 'in_progress'].includes(b.status));
   if (active) throw bad(`Finish or cancel trip ${active.ref} first.`);
   if (u.role === 'driver') {
+    if (db.find('withdrawals', w => w.userId === u.id && w.status === 'requested') ||
+        db.find('financeCases', c => c.userId === u.id && c.status !== 'closed'))
+      throw bad('Resolve pending payouts and wallet disputes before closing your account.');
     const bal = walletBalance(u.id);
     if (bal > 0) throw bad('Please withdraw your wallet balance before closing your account.');
     if (bal < 0) throw bad('Your wallet owes DROP service fees. Please settle it or contact support before closing your account.');
-    for (const c of db.filter('cards', (x) => x.userId === u.id && ['active', 'frozen'].includes(x.status))) db.update('cards', c.id, { status: 'retired', retiredAt: now() });
+    for (const c of db.filter('cards', (x) => x.userId === u.id && x.status !== 'retired')) db.update('cards', c.id, { status: 'retired', retiredAt: now() });
   }
   const retainUntil = new Date(Date.now() + Number(process.env.KYC_RETENTION_DAYS || 1825) * 86_400_000).toISOString();
   db.update('users', u.id, {

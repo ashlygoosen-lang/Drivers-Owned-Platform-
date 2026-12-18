@@ -86,7 +86,7 @@ export function BookingFlow({ draft, existing, onTitle, onNotice, onClose, onVer
     setBusy(true);
     try {
       const res = await api<{ booking: Booking }>('/bookings', {
-        body: { service, category, pickup, destination, passengers, parcel, passengerName, notes, payment, scheduledFor: scheduledFrom(when, custom) },
+        body: { service, category, pickup, destination, passengers, parcel, passengerName, notes, payment, quotedFare: selected?.fare, scheduledFor: scheduledFrom(when, custom) },
       });
       if (res.booking.status === 'awaiting_payment') { await pay(res.booking); return; }
       setBooking(res.booking);
@@ -152,7 +152,7 @@ export function BookingFlow({ draft, existing, onTitle, onNotice, onClose, onVer
 
       {step === 'options' && <div className="grid gap-4">
         {busy && !quote ? <p className="flex items-center gap-3 text-sm"><Spinner /> Calculating your fare…</p> : quote && <>
-          <div className="rounded-xl bg-[#e6ecf3] p-4 text-sm leading-7"><p>○ &nbsp; {pickup}</p><p>● &nbsp; {destination}</p><p className="mt-1 text-[12px] text-[#505d71]">{quote.distanceKm} km · about {quote.durationMin} min{quote.approximate && ' · approximate distance, confirmed by your driver'}</p></div>
+          <div className="rounded-xl bg-[#e6ecf3] p-4 text-sm leading-7"><p>○ &nbsp; {pickup}</p><p>● &nbsp; {destination}</p><p className="mt-1 text-[12px] text-[#505d71]">{quote.distanceKm} km · about {quote.durationMin} min{quote.approximate && ' · estimated distance'}</p></div>
           <div className="grid gap-3" role="radiogroup" aria-label="Choose a category">{quote.options.map((o) => <button key={o.category} role="radio" aria-checked={category === o.category} onClick={() => setCategory(o.category)} className={`option-card flex items-center gap-4 rounded-xl border p-4 text-left ${category === o.category ? 'border-forest bg-[#dfe6f0]' : 'border-[#d2dae4] hover:border-[#ff8229]'}`}><span className="w-[76px] shrink-0" aria-hidden dangerouslySetInnerHTML={{ __html: sideView(CATEGORY_ART[o.category] || 'sedan', { width: 76 }) }} /><span className="flex-1 text-sm font-semibold">{o.category}<span className="mt-1 block text-[12px] font-normal text-[#505d71]">{o.description}{o.seats ? ` · up to ${o.seats} seats` : ''}</span></span><b>{money(o.fare)}</b></button>)}</div>
           {user?.role === 'business' && <Field label="Traveller name (optional)"><input className={input} value={passengerName} onChange={(e) => setPassengerName(e.target.value)} placeholder="Employee or guest name" /></Field>}
           <Field label="Note for your driver (optional)"><input className={input} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Gate code, landmark, luggage…" maxLength={300} /></Field>

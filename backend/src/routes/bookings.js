@@ -4,6 +4,7 @@ import * as history from '../history.js';
 import { invalidate as invalidateDispatch } from '../dispatch.js';
 import { db, id, now, nextRef } from '../db.js';
 import { requireAuth, optionalAuth } from '../auth.js';
+import { drivingRoute, locate } from '../tracking/geo.js';
 import { quote, PLACES, CATEGORIES } from '../pricing.js';
 import { str, int, oneOf, wrap, bad, HttpError } from '../validate.js';
 import { PASSENGER_VERIFICATION } from '../config.js';
@@ -31,8 +32,17 @@ function tripInput(body) {
   return { service, pickup, destination, category: body.category ? String(body.category) : undefined };
 }
 
+async function priced(trip) {
+  if (process.env.NODE_ENV !== 'production') return quote(trip);
+  const [a, b] = await Promise.all([locate(trip.pickup), locate(trip.destination)]);
+  if (!a || !b) throw bad('Use complete pickup and destination addresses.');
+  const route = await drivingRoute(a, b);
+  if (route.estimated || !(route.distanceM > 0 && route.durationSec > 0)) throw new HttpError(503, 'Driving route unavailable. Please retry.');
+  return quote(trip, { distanceKm: route.distanceM / 1000, durationMin: Math.ceil(route.durationSec / 60), approximate: false });
+}
+
 router.post('/fares/estimate', optionalAuth, wrap(async (req, res) => {
-  res.json(quote(tripInput(req.body || {})));
+  res.json(await priced(tripInput(req.body || {})));
 }));
 
 /**
@@ -73,9 +83,11 @@ router.post('/bookings', requireAuth, wrap(async (req, res) => {
   const b = req.body || {};
   verificationGate(req.user);
   const trip = tripInput(b);
-  const q = quote(trip);
+  const q = await priced(trip);
   const option = q.options.find((o) => o.category === trip.category);
   if (!option || option.plansOnly) throw bad('Please choose a vehicle or parcel category.');
+  if ((process.env.NODE_ENV === 'production' || b.quotedFare != null) && b.quotedFare !== option.fare)
+    throw new HttpError(409, 'Your fare changed. Refresh your estimate before booking.');
   const scheduledFor = b.scheduledFor ? new Date(b.scheduledFor) : null;
   if (scheduledFor && (Number.isNaN(+scheduledFor) || scheduledFor < Date.now() - 5 * 60_000)) throw bad('Please choose a time in the future.');
   const preferred = req.user.paymentPreference === 'Card' && !paystackEnabled() ? 'Cash' : req.user.paymentPreference;

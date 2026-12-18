@@ -186,8 +186,8 @@ export async function seedDemo() {
   db.update('users', driver.id, { walletRef: '70000000001', bankAccount: { holder: 'Thabo Nkosi', bank: 'Capitec', branchCode: '470010', accountType: 'Savings', accountEnc: encryptText('1234567890'), masked: '•••• 7890', nameMatchesId: true, updatedAt: iso(15) } });
   for (const [amount, merchant, mcc, category, daysAgo] of [[45000, 'ENGEN OBSERVATORY        ZA', '5541', 'Fuel', 6], [3500, 'V&A WATERFRONT PARKING   ZA', '7523', 'Tolls & parking', 4], [52000, 'SHELL N1 CITY            ZA', '5541', 'Fuel', 2], [8900, 'CHECKERS OBSERVATORY     ZA', '5411', 'Food & groceries', 1]]) {
     const t = `DEMO${amount}${daysAgo}`;
-    const entry = post({ type: 'card.purchase', memo: `Purchase · ${merchant.trim()}`, lines: [{ account: walletAccount(driver.id), dr: amount }, { account: 'card_settlement', cr: amount }], meta: { userId: driver.id, cardId: card.id, transactionID: t, mcc, category, merchant: merchant.trim() } });
-    db.update('ledger', entry.id, { createdAt: iso(daysAgo, 14) });
+    post({ createdAt: iso(daysAgo,14), type: 'card.purchase', memo: `Purchase · ${merchant.trim()}`, lines: [{ account: walletAccount(driver.id), dr: amount }, { account: 'card_settlement', cr: amount }], meta: { userId: driver.id, cardId: card.id, transactionID: t, mcc, category, merchant: merchant.trim() } });
+
     db.insert('cardEvents', { id: id(), key: `demo|${t}`, method: 'Deduct', reference: card.reference, userId: driver.id, cardId: card.id, transactionID: t, transactionDate: '', transactionType: '00', amount, merchant: merchant.trim(), mcc, category, captureMode: 'EMV', approved: true, reversed: 0, resultCode: 1, response: { resultCode: 1 }, createdAt: iso(daysAgo, 14) });
   }
   db.insert('cardEvents', { id: id(), key: 'demo|declined', method: 'Deduct', reference: card.reference, userId: driver.id, cardId: card.id, transactionID: 'DEMODECL', transactionDate: '', transactionType: '00', amount: 20000, merchant: 'SUNBET ONLINE ZA', mcc: '7995', category: 'Other', captureMode: 'ECOM', approved: false, reversed: 0, resultCode: -784, response: { resultCode: -784 }, createdAt: iso(3, 21) });

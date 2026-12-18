@@ -21,7 +21,7 @@ const paystack = http.createServer((req, res) => {
     }
     const m = /^\/transaction\/verify\/(.+)$/.exec(req.url);
     if (m) return res.end(JSON.stringify({ status: true, data: charges.get(decodeURIComponent(m[1])) }));
-    if (req.method === 'POST' && req.url === '/refund') { refunds.push(JSON.parse(body)); return res.end(JSON.stringify({ status: true, data: { status: 'pending' } })); }
+    if (req.method === 'POST' && req.url === '/refund') { refunds.push(JSON.parse(body)); return res.end(JSON.stringify({ status: true, data: { ...refunds.at(-1), currency: 'ZAR', status: 'processed' } })); }
     res.statusCode = 404; res.end('{}');
   });
 });
@@ -145,6 +145,8 @@ test('scholar transport: consent, prepaid month, vetted drivers only, private de
   assert.equal(morning.fare, plan.pricing.perLeg[0].fare);
   assert.equal(morning.requiresScholarVetting, true);
   assert.match(morning.notes, /Hand over to a staff member/);
+  assert.equal((await call('POST', `/drivers/bookings/${morning.id}/advance`, { token: vetted.token })).status, 400);
+  db.update('bookings', morning.id, { scheduledFor: new Date().toISOString() });
   // Driver completes it → paid from escrow to the driver's wallet
   for (let i = 0; i < 3; i++) assert.equal((await call('POST', `/drivers/bookings/${morning.id}/advance`, { token: vetted.token })).status, 200);
   assert.equal(walletBalance(vetted.id), Math.round(morning.driverEarnings * 100));
@@ -157,6 +159,7 @@ test('scholar transport: consent, prepaid month, vetted drivers only, private de
   const afternoon = db.find('bookings', (b) => b.planId === plan.id && b.planLeg === 'back');
   assert.equal(afternoon.status, 'requested');
   for (const d of [plain, other]) await call('POST', '/drivers/online', { token: d.token, body: { online: true } });
+  db.update('bookings', afternoon.id, { scheduledFor: new Date(Date.now() + 20 * 60000).toISOString() });
   const sees = async (d) => (await call('GET', '/drivers/requests', { token: d.token })).data.requests.some((r) => r.id === afternoon.id);
   assert.equal(await sees(plain), false, 'unvetted drivers are not shown learner trips');
   assert.equal(await sees(other), true);

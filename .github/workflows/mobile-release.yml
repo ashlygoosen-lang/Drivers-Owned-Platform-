@@ -11,6 +11,10 @@ name: Mobile release builds
 on:
   workflow_dispatch:
     inputs:
+      store:
+        description: 'Require production signing and Expo store builds'
+        type: boolean
+        default: false
       api_url:
         description: 'API and website address the apps use'
         required: true
@@ -74,6 +78,10 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
         run: |
+          if [ "${{ inputs.store }}" = true ]; then
+            test -n "$KEYSTORE_B64" && test -n "$DROP_UPLOAD_STORE_PASSWORD" && test -n "$DROP_UPLOAD_KEY_ALIAS" && test -n "$DROP_UPLOAD_KEY_PASSWORD" || { echo "::error::Store signing credentials missing"; exit 1; }
+            [[ "$DROP_API_URL" == https://* ]] || exit 1
+          fi
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
             echo "DROP_UPLOAD_STORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
@@ -127,7 +135,8 @@ jobs:
 
   eas:
     name: Store builds (Expo, iOS + Android)
-    if: vars.EAS_ENABLED == 'true'
+    if: inputs.store
+    needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -136,7 +145,10 @@ jobs:
         app: [passenger, driver]
     env:
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EAS_ENABLED: ${{ vars.EAS_ENABLED }}
     steps:
+      - name: Require Expo configuration
+        run: test "$EAS_ENABLED" = true && test -n "$EXPO_TOKEN"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -145,6 +157,6 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - working-directory: mobile
         run: npm ci
-      - name: Queue the store builds on Expo (results appear on expo.dev and, with auto-submit, in the stores)
+      - name: Build on Expo and wait for results
         working-directory: mobile/apps/${{ matrix.app }}
-        run: npx --yes eas-cli@latest build --platform all --profile production --non-interactive --no-wait --auto-submit
+        run: npx --yes eas-cli@latest build --platform all --profile production --non-interactive --wait

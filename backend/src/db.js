@@ -26,7 +26,7 @@ import { DATA_DIR, UPLOAD_DIR } from './config.js';
  *     see every committed write.
  */
 const FILE = path.join(DATA_DIR, 'drop-db.json');
-const COLLECTIONS = ['users', 'bookings', 'applications', 'tickets', 'enquiries', 'verifications', 'ledger', 'cards', 'cardEvents', 'withdrawals', 'payments', 'notifications', 'audit', 'messages', 'calls', 'sessions', 'devices', 'passwordResets', 'attestKeys', 'securityEvents', 'settings', 'plans', 'partners', 'travelRoutes', 'travelGroups', 'groupBookings', 'groupPassengers', 'partnerPayouts', 'travelInterest'];
+const COLLECTIONS = ['users', 'bookings', 'applications', 'tickets', 'enquiries', 'verifications', 'ledger', 'cards', 'cardEvents', 'financeCases', 'checkoutSessions', 'withdrawals', 'payments', 'notifications', 'audit', 'messages', 'calls', 'sessions', 'devices', 'passwordResets', 'attestKeys', 'securityEvents', 'settings', 'plans', 'partners', 'travelRoutes', 'travelGroups', 'groupBookings', 'groupPassengers', 'partnerPayouts', 'travelInterest'];
 const COUNTER_START = { booking: 1000, application: 100, ticket: 100, enquiry: 100, withdrawal: 1000, wallet: 0, plan: 1000, travelGroup: 1000, groupBooking: 10000 };
 
 /*
@@ -125,6 +125,18 @@ create table if not exists drop_docs (
   updated_at timestamptz not null default now(),
   primary key (collection, id)
 );
+-- Journal corrections are new compensating entries. Prevent accidental edits and soft deletion.
+create or replace function drop_protect_books() returns trigger language plpgsql as $guard$
+begin
+  if old.collection in ('ledger','audit') then
+    raise exception 'Append-only financial record';
+  end if;
+  if tg_op='DELETE' then return old; end if;
+  return new;
+end
+$guard$;
+drop trigger if exists protect_books on drop_docs;
+create trigger protect_books before update or delete on drop_docs for each row execute function drop_protect_books();
 create index if not exists drop_docs_seq on drop_docs (seq);
 create table if not exists drop_counters (kind text primary key, value bigint not null);
 -- One open (non-scheduled) trip per passenger: the booking carries openSlot = passenger id.
@@ -140,6 +152,13 @@ create unique index if not exists drop_booking_idem on drop_docs ((data->>'idemK
 -- Ledger postings are idempotent by key.
 create unique index if not exists drop_ledger_key on drop_docs ((data->>'key'))
   where collection = 'ledger' and not deleted and data->>'key' is not null;
+-- Financial services upgrade. An old card reference may never authorise a replacement.
+create unique index if not exists drop_processor_event on drop_docs ((data->>'key'))
+  where collection='cardEvents' and not deleted and data->>'key' is not null;
+create unique index if not exists drop_open_driver_card on drop_docs ((data->>'userId'))
+  where collection = 'cards' and not deleted and data->>'status' <> 'retired';
+create unique index if not exists drop_scheduled_payout on drop_docs ((data->>'userId'), (data->>'cycle'))
+  where collection = 'withdrawals' and not deleted and data->>'cycle' is not null;
 -- Fast lookups used by strict money checks.
 create index if not exists drop_ledger_lines on drop_docs using gin ((data->'lines') jsonb_path_ops) where collection = 'ledger';
 -- History reads for records outside the in-memory window.
@@ -538,11 +557,18 @@ export const db = {
     void pg.pool.query(`notify drop_changes, '${instanceId}'`).catch(() => undefined);
     return index.get(collection).get(recordId);
   },
-  async updateStrict(collection, recordId, patch, { when = {}, message = 'This was changed by someone else.' } = {}) {
+  async updateStrict(collection, recordId, patch, { when = {}, inserts = [], message = 'This was changed by someone else.' } = {}) {
     const record = index.get(collection)?.get(recordId);
     const holds = (r) => r && Object.entries(when).every(([k, allowed]) => [].concat(allowed).some((v) => (v === null ? r[k] == null : r[k] === v)));
     if (!pg) {
       if (!holds(record)) return null;
+      for (const { bucket, doc } of inserts) {
+        if (this.byId(bucket, doc.id) || (bucket === 'ledger' && this.find(bucket, t => t.key === doc.key))) throw new ConflictError('Duplicate movement.');
+      }
+      for (const { bucket, doc } of inserts) {
+        applyRow(bucket, doc.id, doc, false);
+        queue(bucket, doc.id, 'insert');
+      }
       return this.update(collection, recordId, patch);
     }
     const full = { ...patch, updatedAt: now() };
@@ -556,7 +582,21 @@ export const db = {
     });
     let rows;
     try {
-      ({ rows } = await pg.pool.query(`update drop_docs set data = data || $3::jsonb, seq = nextval('drop_seq'), updated_at = now() where collection = $1 and id = $2 and not deleted ${conds.length ? `and ${conds.join(' and ')}` : ''} returning data, seq`, params));
+      // Dependent documents only exist if the compare-and-set wins. One SQL statement
+      // makes the state change, journal and notification atomic even on disconnect.
+      const statement = `update drop_docs set data = data || $3::jsonb, seq = nextval('drop_seq'), updated_at = now() where collection = $1 and id = $2 and not deleted ${conds.length ? `and ${conds.join(' and ')}` : ''} returning data, seq`;
+      if (inserts.length) {
+        params.push(JSON.stringify(inserts));
+        ({ rows } = await pg.pool.query(`with changed as (${statement}), written as (
+          insert into drop_docs (collection,id,data)
+          select item->>'bucket', item->'doc'->>'id', item->'doc' from changed
+          cross join jsonb_array_elements($${params.length}::jsonb) item returning seq
+        ) select changed.*, (select array_agg(seq::text) from written) as added from changed`, params));
+        if (rows.length) {
+          for (const seq of rows[0].added) ownSeq.add(seq);
+          for (const { bucket, doc } of inserts) applyRow(bucket, doc.id, doc, false);
+        }
+      } else ({ rows } = await pg.pool.query(statement, params));
     } catch (err) {
       if (err.code === '23505') { await catchUp(); throw new ConflictError(message, err.constraint); }
       throw err;

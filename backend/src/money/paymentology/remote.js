@@ -11,7 +11,8 @@ import express from 'express';
 import { db, id, now } from '../../db.js';
 import { PTY, checksumValid, terminalId, cardsEnabled } from './config.js';
 import { parseCall, buildResponse, parseKlv } from './xmlrpc.js';
-import { post, walletAccount, walletBalance } from '../ledger.js';
+import { midnight } from '../insights.js';
+import { journal, walletAccount, walletBalance } from '../ledger.js';
 import { withLock } from '../../lock.js';
 
 /** Remote API result codes (Paymentology "Response and action code mapping"). */
@@ -50,7 +51,7 @@ function findCard(reference) {
   return { card, user };
 }
 
-function startOfDay() { const d = new Date(); d.setUTCHours(0, 0, 0, 0); return d.toISOString(); }
+const startOfDay = midnight;
 
 function deduct(a) {
   const { card, user } = findCard(a.reference);
@@ -67,21 +68,30 @@ function deduct(a) {
   if (type === '10') return { resultCode: RC.NOT_PERMITTED_CARDHOLDER };
   if (type === '01' && !POLICY.allowAtm) return { resultCode: RC.NOT_PERMITTED_CARDHOLDER };
   const klv = parseKlv(a.transactionData);
+  if (card.controls) {
+    const { atm, online, international, limit } = card.controls;
+    const mode = klv['250'];
+    if (amount > limit) return { resultCode: RC.EXCEEDS_LIMIT };
+    if ((!atm && type === '01') || (!online && ['Online','Recurring'].includes(mode)) ||
+        (!international && mode === 'International') ||
+        ((!online || !international) && !['POS','Contactless','ATM','Online','Recurring','International'].includes(mode)))
+      return { resultCode: RC.NOT_PERMITTED_CARDHOLDER };
+  }
   const mcc = klv['026'] || '';
   if (mcc && POLICY.blockedMcc.includes(mcc)) return { resultCode: RC.NOT_PERMITTED_CARDHOLDER };
-  if (type !== '30' && amount > POLICY.maxTransaction) return { resultCode: RC.EXCEEDS_LIMIT };
+  if (amount > POLICY.maxTransaction) return { resultCode: RC.EXCEEDS_LIMIT };
   const since = startOfDay();
   const today = db.filter('cardEvents', (e) => e.userId === user.id && e.method === 'Deduct' && e.approved && e.createdAt >= since).reduce((s, e) => s + e.amount - (e.reversed || 0), 0);
-  if (type !== '30' && today + amount > POLICY.dailyLimit) return { resultCode: RC.EXCEEDS_LIMIT };
+  if (today + amount > POLICY.dailyLimit) return { resultCode: RC.EXCEEDS_LIMIT };
   const available = walletBalance(user.id);
   if (amount > available) return { resultCode: RC.INSUFFICIENT_FUNDS, balanceAmount: Math.max(0, available) };
 
-  const entry = post({
+  const entry = journal({ key: a.key,
     type: 'card.purchase', memo: `${TYPE_LABEL[type] || 'Card'} · ${String(a.narrative || '').trim()}`,
     lines: [{ account: walletAccount(user.id), dr: amount }, { account: 'card_settlement', cr: amount }],
     meta: { userId: user.id, cardId: card.id, transactionID: a.transactionID, mcc, category: CATEGORY(mcc), merchant: String(a.narrative || '').trim() },
   });
-  return { resultCode: RC.APPROVED, balanceAmount: walletBalance(user.id), actualBalance: walletBalance(user.id), _entry: entry.id, _user: user.id, _card: card.id, _mcc: mcc };
+  return { resultCode: RC.APPROVED, balanceAmount: available - amount, actualBalance: available - amount, _entry: entry, _user: user.id, _card: card.id, _mcc: mcc };
 }
 
 function reversal(a) {
@@ -92,13 +102,13 @@ function reversal(a) {
   const remaining = original.amount - (original.reversed || 0);
   const amount = Math.min(Number(a.requestAmount) || 0, remaining);
   if (amount <= 0) return { resultCode: RC.APPROVED };
-  post({
+  const entry = journal({ key: a.key,
     type: 'card.reversal', memo: `Reversal · ${String(a.narrative || original.merchant || '').trim()}`,
     lines: [{ account: 'card_settlement', dr: amount }, { account: walletAccount(user.id), cr: amount }],
     meta: { userId: user.id, cardId: original.cardId, originalTransactionID: original.transactionID },
   });
-  db.update('cardEvents', original.id, { reversed: (original.reversed || 0) + amount });
-  return { resultCode: RC.APPROVED, balanceAmount: walletBalance(user.id), _user: user.id };
+  return { resultCode: RC.APPROVED, balanceAmount: walletBalance(user.id) + amount, _entry: entry,
+    _original: original.id, _before: original.reversed || 0, _after: (original.reversed || 0) + amount };
 }
 
 function adjustment(a) {
@@ -106,25 +116,26 @@ function adjustment(a) {
   if (!user) return { resultCode: RC.NO_CARD_RECORD };
   const amount = Number(a.requestAmount);
   if (!Number.isInteger(amount) || amount <= 0) return { resultCode: RC.INVALID_AMOUNT };
-  // Adjustments follow a completed purchase (e.g. the settled amount was higher), so they are always booked.
-  post({
+  if (!card || !db.find('cardEvents', e => e.cardId === card.id && e.method === 'Deduct' && e.approved &&
+    e.transactionID === String(a.referenceID))) return { resultCode: RC.DO_NOT_HONOUR };
+  const entry = journal({ key: a.key,
     type: 'card.adjustment', memo: `Adjustment · ${String(a.narrative || '').trim()}`,
     lines: [{ account: walletAccount(user.id), dr: amount }, { account: 'card_settlement', cr: amount }],
     meta: { userId: user.id, cardId: card?.id, originalTransactionID: String(a.referenceID) },
   });
-  return { resultCode: RC.APPROVED, _user: user.id };
+  return { resultCode: RC.APPROVED, _entry: entry };
 }
 
 function stop(a) {
   const { card } = findCard(a.reference);
   if (card) {
     const status = Number(a.stopReason) === 1 ? 'lost' : Number(a.stopReason) === 2 ? 'stolen' : 'stopped';
-    db.update('cards', card.id, { status, stopReason: Number(a.stopReason), stoppedAt: now(), stoppedBy: 'Paymentology' });
+    return { resultCode: RC.APPROVED, _patch: { status, stopReason: Number(a.stopReason), stoppedAt: now(), stoppedBy: 'Paymentology' } };
   }
   return { resultCode: RC.APPROVED };
 }
 
-export function handleRemote(xml, ip = '') {
+export async function handleRemote(xml, ip = '') {
   let call;
   try { call = parseCall(xml); } catch { return { method: 'unknown', response: { resultCode: RC.DO_NOT_HONOUR } }; }
   const { method, params } = call;
@@ -143,8 +154,16 @@ export function handleRemote(xml, ip = '') {
   // Idempotency: an identical retransmission gets the original answer and moves no money.
   const dedupeKey = `${method}|${a.reference}|${a.transactionID}|${a.transactionDate}`;
   const prior = db.find('cardEvents', (e) => e.key === dedupeKey);
+  if (prior && prior.amount !== (Number(a.requestAmount) || 0)) return { method, response: { resultCode: RC.DUPLICATE } };
   if (prior) return { method, response: prior.response, duplicate: true };
 
+  if (['Deduct','DeductReversal','DeductAdjustment'].includes(method) && (!a.transactionID || !a.transactionDate ||
+      !Number.isSafeInteger(Number(a.requestAmount)) || Number(a.requestAmount) <= 0))
+    return { method, response: { resultCode: RC.INVALID_AMOUNT } };
+  const linked = findCard(a.reference).card;
+  if (linked && linked.sandbox !== (PTY.mode === 'sandbox')) return { method, response: { resultCode: RC.DO_NOT_HONOUR } };
+  if (a.narrative) a.narrative = String(a.narrative).replace(/(?:\d[ -]?){12,19}/g, '[masked]');
+  a.key = 'processor:' + dedupeKey;
   let result;
   if (method === 'Balance') {
     const { user } = findCard(a.reference);
@@ -158,16 +177,27 @@ export function handleRemote(xml, ip = '') {
   const response = Object.fromEntries(Object.entries(result).filter(([k]) => !k.startsWith('_')));
   const { card, user } = findCard(a.reference);
   const klv = parseKlv(a.transactionData);
-  db.insert('cardEvents', {
+  const event = {
     id: id(), key: dedupeKey, method, reference: a.reference, userId: user?.id || null, cardId: card?.id || null,
     transactionID: String(a.transactionID || ''), transactionDate: String(a.transactionDate || ''), transactionType: a.transactionType || null,
     amount: Number(a.requestAmount) || 0, merchant: String(a.narrative || '').trim(), mcc: klv['026'] || '', category: CATEGORY(klv['026'] || ''),
     captureMode: klv['250'] || '', approved: method === 'Deduct' ? response.resultCode === RC.APPROVED : null, reversed: 0,
     resultCode: response.resultCode, response, extra: method === 'AdministrativeMessage' ? { messageName: a.messageName } : undefined, ip, createdAt: now(),
-  });
+  };
+  const inserts = [{ bucket: 'cardEvents', doc: event }];
+  if (result._entry) inserts.push({ bucket: 'ledger', doc: result._entry });
   if (method === 'Deduct' && user) {
     const ok = response.resultCode === RC.APPROVED;
-    db.insert('notifications', { id: id(), userId: user.id, title: ok ? `Card payment R ${(a.requestAmount / 100).toFixed(2)}` : 'Card payment declined', body: ok ? `${String(a.narrative || '').trim()} · balance R ${(walletBalance(user.id) / 100).toFixed(2)}` : `${String(a.narrative || '').trim()} · ${declineText(response.resultCode)}`, link: 'wallet', read: false, createdAt: now() });
+    inserts.push({ bucket: 'notifications', doc: { id: id(), userId: user.id, title: (card?.sandbox ? 'Sandbox • ' : '') + (ok ? `Card payment R ${(a.requestAmount / 100).toFixed(2)}` : 'Card payment declined'), body: ok ? `${String(a.narrative || '').trim()} · balance R ${(response.balanceAmount / 100).toFixed(2)}` : `${String(a.narrative || '').trim()} · ${declineText(response.resultCode)}`, link: 'wallet', read: false, createdAt: now() } });
+  }
+  if (result._original) {
+    if (!await db.updateStrict('cardEvents',result._original,{ reversed: result._after },
+      { when: { reversed: result._before }, inserts })) throw new Error('Reversal conflict');
+  } else if (card) {
+    if (!await db.updateStrict('cards',card.id,{ lastEventId: event.id, ...result._patch },
+      { when: { status: card.status }, inserts })) throw new Error('Card state changed');
+  } else {
+    await db.insertStrict('cardEvents',event);
   }
   return { method, response };
 }

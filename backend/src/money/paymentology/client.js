@@ -2,7 +2,7 @@
  * Paymentology Local API client (calls initiated by DROP): issue and control driver cards.
  * Methods follow the Sprint Companion API reference: CreateLinkedCardMaskedResponse, StopCard, UnstopCard.
  * The masked-response variant is used deliberately so full card numbers and CVVs never reach DROP's
- * servers (keeps DROP out of PCI DSS cardholder-data scope).
+ * servers (independent PCI scope assessment required).
  */
 import crypto from 'node:crypto';
 import { PTY, checksum, terminalId, isSandbox } from './config.js';

@@ -14,7 +14,7 @@ export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'da
 export const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 
 if (IS_PROD && !process.env.JWT_SECRET) {
-  console.warn('[drop] JWT_SECRET is not set. A random secret is being used, so sign-ins will reset on every restart.');
+  throw new Error('JWT_SECRET is required in production.');
 }
 export const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
 export const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';

@@ -35,10 +35,11 @@ export async function withLock(key, fn, { ttlMs = 15_000, waitMs = 10_000 } = {}
   const prev = local.get(key) || Promise.resolve();
   let release;
   const mine = new Promise((res) => { release = res; });
-  local.set(key, prev.then(() => mine));
+  const chain = prev.then(() => mine);
+  local.set(key, chain);
   await prev;
   try { await db.flush(); await catchUp(); return await fn(); }
-  finally { release(); if (local.get(key) === mine) local.delete(key); }
+  finally { release(); if (local.get(key) === chain) local.delete(key); }
 }
 
 /** One instance runs scheduled jobs (simulator, reconciliation, backups): a renewable leader lease. */

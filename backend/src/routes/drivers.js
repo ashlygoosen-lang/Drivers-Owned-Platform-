@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db, id, now, nextRef } from '../db.js';
 import { getVerification, recompute } from '../kyc.js';
-import { settleTrip } from '../money/settlement.js';
+import { due } from '../dispatch.js';
 import { walletBalance, cents } from '../money/ledger.js';
 import { optionalAuth, requireRole, publicUser } from '../auth.js';
 import { issueSession } from '../sessions.js';
@@ -141,7 +141,7 @@ const NEXT = { accepted: 'arriving', arriving: 'in_progress', in_progress: 'comp
 router.post('/drivers/bookings/:id/accept', requireRole('driver'), wrap(async (req, res) => {
   approved(req);
   const booking = await db.byIdFresh('bookings', req.params.id);
-  if (!booking || booking.status !== 'requested' || !sameWorld(req.user, db.byId('users', booking.userId))) throw new HttpError(409, 'This request is no longer available.');
+  if (!booking || !due(booking) || booking.status !== 'requested' || !sameWorld(req.user, db.byId('users', booking.userId))) throw new HttpError(409, 'This request is no longer available.');
   if (booking.requiresScholarVetting && !scholarEligibility(req.user.id).eligible) throw new HttpError(403, 'This is a scholar-transport trip. It needs a driver with approved child-protection and learner-transport documents.');
   if (!canTake(req.user, booking)) throw new HttpError(403, `Your vehicle isn’t approved for ${booking.service} · ${booking.category} trips.`);
   if (db.find('bookings', (b) => b.driverId === req.user.id && ['accepted', 'arriving', 'in_progress'].includes(b.status))) {
@@ -158,8 +158,9 @@ router.post('/drivers/bookings/:id/advance', requireRole('driver'), wrap(async (
   const booking = await db.byIdFresh('bookings', req.params.id).then((b) => (b?.driverId === req.user.id ? b : undefined));
   if (!booking || !NEXT[booking.status]) throw bad('This trip cannot be updated.');
   const next = NEXT[booking.status];
+  if (!(next === 'arriving' ? due(booking) : due(booking, 0))) throw bad('This trip is scheduled for later.');
   const updated = await transition(booking, next, next === 'completed' ? { completedAt: now() } : {}, { from: booking.status, when: { driverId: req.user.id } });
-  if (next === 'completed') settleTrip(updated);
+
   res.json({ booking: view(db.byId('bookings', updated.id), req.user) });
 }));
 

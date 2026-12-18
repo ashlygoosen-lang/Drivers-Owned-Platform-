@@ -1,3 +1,5 @@
+import { withLock } from '../lock.js';
+import { checkout } from '../money/checkout.js';
 import { Router } from 'express';
 import { requireStepUp } from './auth.js';
 import { db, id, now, nextRef } from '../db.js';
@@ -147,6 +149,7 @@ function bookingView(b, { reveal = false } = {}) {
 }
 
 router.post('/payments/travel/:bookingId/checkout', requireAuth, wrap(async (req, res) => {
+  await withLock('pay:' + req.params.bookingId, async () => {
   const b = db.byId('groupBookings', String(req.params.bookingId));
   if (!b || b.userId !== req.user.id) throw new HttpError(404, 'Booking not found.');
   let amountCents, kind;
@@ -156,14 +159,14 @@ router.post('/payments/travel/:bookingId/checkout', requireAuth, wrap(async (req
   } else if (b.status === 'deposit_paid') {
     amountCents = cents(b.total) - (b.paidCents || 0); kind = 'balance';
   } else throw bad('This booking has nothing to pay.');
-  const reference = `${b.ref}-${Date.now().toString(36)}`;
-  const tx = await paystack.initialize({
+  const reference = b.pendingPaymentReference || `${b.ref}-${Date.now().toString(36)}`;
+  const authorizationUrl = await checkout('groupBookings', b, {
     email: req.user.email, amountCents, reference,
     callbackUrl: `${PUBLIC_URL() || `${req.protocol}://${req.get('host')}`}/?payment_ref=${encodeURIComponent(reference)}`,
     metadata: { groupBookingId: b.id, bookingRef: b.ref, userId: req.user.id, kind },
-  });
-  db.update('groupBookings', b.id, { pendingPaymentReference: reference, pendingAmountCents: amountCents, pendingKind: kind });
-  res.json({ authorizationUrl: tx.authorization_url, reference, amount: rands(amountCents) });
+  }, { pendingAmountCents: amountCents, pendingKind: kind });
+  res.json({ authorizationUrl, reference, amount: rands(amountCents) });
+  }, { ttlMs: 45000 });
 }));
 
 router.get('/travel/my', requireAuth, (req, res) => {

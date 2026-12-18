@@ -1,3 +1,4 @@
+import { FinanceReview } from './FinanceReview';
 import { useStepUp, downloadProtected } from '../lib/stepUp';
 import { useState } from 'react';
 import { api, date, money, token, type FinanceOverview, type Withdrawal } from '../lib/api';
@@ -14,20 +15,31 @@ async function download(path: string, filename: string) {
 }
 
 export function FinanceOverviewPanel({ notify }: { notify: Notify }) {
+  const step = useStepUp();
   const { data, reload } = useLoad<FinanceOverview>('/finance/overview');
   const [error, setError] = useState('');
   if (!data) return <Loading />;
   const tiles: [string, number, string][] = [
+    ['Net driver earnings',data.earnings.lifetime,'Including cash retained'],
+    ['Awaiting settlement',data.earnings.awaiting,'Completed trips without a posting'],
+    ['Completed payouts',data.earnings.withdrawals,'Confirmed by finance'],
     ['Pool account (ledger)', data.pool, 'Should match the pool bank statement'], ['Owed to drivers', data.driverWallets, `${data.driversInDebt} driver(s) owe cash fees`],
     ['Held for open trips', data.escrow, 'Paid, trip not finished'], ['Withdrawals to pay', data.payoutsPending, `${data.withdrawalsRequested} request(s)`],
     ['Card spend owed', data.cardSettlement, 'Settle to the scheme from the pool'], ['DROP fees earned', data.fees, 'Revenue'],
   ];
   return <div className="grid gap-6">
+    {step.dialog}
+    <FinanceReview refresh={reload} />
+    <section className="grid gap-2 rounded-xl bg-grey p-4 text-sm">
+      <b>{data.issued} cards issued · {data.activeCards} active · {data.declined} declines · {data.failures} returned payouts</b>
+      <p>{data.exceptions.length} reconciliation exceptions</p>
+      {data.exceptions.map(x=><p key={x.ref}>{x.ref} · {x.issue} · {date(x.at)}</p>)}
+    </section>
     <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 text-sm ${data.balanced ? 'bg-[#e8f5ee] text-[#17744a]' : 'bg-[#fdecec] text-[#b42828]'}`}><span className="flex items-center gap-2 font-semibold"><Icon name={data.balanced ? 'check' : 'shield'} size={18} />{data.balanced ? 'Books balance: every debit has a matching credit.' : 'The ledger does not balance. Contact the technical team.'}</span>
       <span className="text-[13px]">Paystack: <b>{data.providers.paystack}</b> · Paymentology: <b>{data.providers.paymentology}</b></span></div>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{tiles.map(([l, v, hint]) => <div key={l} className="rounded-xl bg-grey p-4"><p className="text-[12px] text-[#5b6b82]">{l}</p><p className="mt-1 font-display text-2xl font-extrabold">{money(v)}</p><p className="mt-1 text-[12px] text-[#8a97a8]">{hint}</p></div>)}</div>
     <div className="grid gap-4 lg:grid-cols-2">
-      <form className="grid gap-3 rounded-2xl border border-[#e3e8ef] p-5" onSubmit={async (e) => { e.preventDefault(); const form = e.currentTarget; try { await api('/finance/reconcile', { body: Object.fromEntries(new FormData(form)) }); form.reset(); setError(''); notify('Recorded.'); void reload(); } catch (err) { setError((err as Error).message); } }}>
+      <form className="grid gap-3 rounded-2xl border border-[#e3e8ef] p-5" onSubmit={async (e) => { e.preventDefault(); const form = e.currentTarget; try { await step.guard(async()=>{ await api('/finance/reconcile', { body: Object.fromEntries(new FormData(form)) }); form.reset(); setError(''); notify('Recorded.'); void reload(); }); } catch (err) { setError((err as Error).message); } }}>
         <h4 className="font-display font-extrabold">Record a bank movement</h4>
         <p className="text-[13px] text-[#5b6b82]">Use this when money moves in the pool bank account outside DROP, so the ledger matches the statement.</p>
         <select name="kind" className={input}><option value="card_settlement_paid">Card scheme settlement paid from pool</option><option value="business_payment_received">Business account payment received</option></select>
@@ -49,7 +61,7 @@ export function Payouts({ notify }: { notify: Notify }) {
   const act = async (w: Withdrawal, action: 'paid' | 'reject') => {
     const value = window.prompt(action === 'paid' ? `Bank payment reference for ${w.ref} (${money(w.amount)} to ${w.holder})` : `Reason for returning ${w.ref} to the driver's wallet`);
     if (!value) return;
-    try { await api(`/finance/withdrawals/${w.id}/${action}`, { body: action === 'paid' ? { bankReference: value } : { reason: value } }); notify(action === 'paid' ? `${w.ref} marked paid.` : `${w.ref} returned to the wallet.`); void reload(); } catch (e) { notify((e as Error).message); }
+    try { await stepUp.guard(async()=>{ await api(`/finance/withdrawals/${w.id}/${action}`, { body: action === 'paid' ? { bankReference: value } : { reason: value } }); notify(action === 'paid' ? `${w.ref} marked paid.` : `${w.ref} returned to the wallet.`); void reload(); }); } catch (e) { notify((e as Error).message); }
   };
   return <div className="grid gap-4">
     {stepUp.dialog}
@@ -75,7 +87,8 @@ export function CardsAdmin({ notify }: { notify: Notify }) {
       <h4 className="font-display font-extrabold">Sandbox: simulate a card payment</h4>
       <p className="text-[13px] text-[#5b6b82]">Sends a signed Remote API “Deduct” message through the same code path Paymentology uses in production.</p>
       <div className="grid gap-3 md:grid-cols-4">
-        <select name="cardId" className={input}>{cards.data!.cards.filter((c) => c.status === 'active').map((c) => <option key={c.id} value={c.id}>{c.maskedNumber} · {c.driver}</option>)}</select>
+        <select aria-label="Sandbox payment channel" name="channel" className={input}>{['POS','Online','ATM','International','Contactless','Recurring'].map(x=><option key={x}>{x}</option>)}</select>
+        <select name="cardId"  className={input}>{cards.data!.cards.filter((c) => c.status === 'active').map((c) => <option key={c.id} value={c.id}>{c.maskedNumber} · {c.driver}</option>)}</select>
         <input name="amount" type="number" step="0.01" defaultValue="350" className={input} aria-label="Amount (R)" />
         <input name="merchant" defaultValue="ENGEN CAPE TOWN CBD      ZA" className={input} aria-label="Merchant" />
         <select name="mcc" className={input} defaultValue="5541"><option value="5541">5541 · Fuel</option><option value="7523">7523 · Parking</option><option value="7538">7538 · Car repairs</option><option value="5411">5411 · Groceries</option><option value="7995">7995 · Gambling (blocked)</option></select>

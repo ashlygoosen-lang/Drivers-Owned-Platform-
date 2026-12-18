@@ -199,7 +199,7 @@ router.post('/mfa/disable', requireAuth, wrap(async (req, res) => {
   if (!req.user.mfa?.enabledAt) throw bad('Two-step sign-in is not on.');
   if (!(await checkPassword(String(req.body?.password || ''), req.user.passwordHash))) throw bad('Your password is incorrect.');
   await checkCode(req.user, req.body || {});
-  db.update('users', req.user.id, { mfa: null });
+  db.update('users', req.user.id, { mfa: null, frequency: 'manual' });
   audit(req.user, 'mfa_disabled', req.user.id, {});
   res.json({ user: publicUser(db.byId('users', req.user.id)) });
 }));
@@ -212,7 +212,7 @@ const STEP_UP_SECONDS = 300;
 router.post('/step-up', requireAuth, wrap(async (req, res) => {
   if (!req.user.mfa?.enabledAt) throw bad('Turn on two-step sign-in first.');
   const how = await checkCode(req.user, req.body || {});
-  await kv.set(`stepup:${req.user.id}`, String(Date.now()), STEP_UP_SECONDS);
+  await kv.set(`stepup:${req.user.id}:${hashCode(req.get('authorization'))}`, String(Date.now()), STEP_UP_SECONDS);
   audit(req.user, 'step_up', req.user.id, { method: how });
   res.json({ ok: true, validForSeconds: STEP_UP_SECONDS });
 }));
@@ -222,9 +222,9 @@ export function requireStepUp(req, _res, next) {
   // Without two-step sign-in there is nothing to step up with; staff can only be in that state when
   // STAFF_MFA=off (local development), because production refuses staff sessions without it.
   if (!req.user?.mfa?.enabledAt) return next();
-  kv.get(`stepup:${req.user.id}`).then((v) => {
+  kv.get(`stepup:${req.user.id}:${hashCode(req.get('authorization'))}`).then((v) => {
     if (v) return next();
-    const err = new HttpError(403, 'Enter a code from your authenticator app to download this file.');
+    const err = new HttpError(403, 'Enter a code from your authenticator app to continue.');
     err.code = 'step_up_required';
     next(err);
   }, next);

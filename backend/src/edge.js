@@ -70,7 +70,7 @@ export const maintenanceOn = () => String(process.env.MAINTENANCE_MODE || '').to
 const STAFF = ['admin', 'compliance', 'support', 'finance'];
 export function maintenance(req, res, next) {
   if (!maintenanceOn()) return next();
-  if (/^\/api\/(health|company|app\/config|maps\/config|security\/config|auth\/(login|mfa|refresh|logout|me)|payments\/paystack\/webhook|paymentology\/remote)/.test(req.originalUrl)) return next();
+  if (/^\/api\/(health|ready|company|app\/config|maps\/config|security\/config|auth\/(login|mfa|refresh|logout|me)|payments\/paystack\/webhook|paymentology\/remote)/.test(req.originalUrl)) return next();
   const h = req.get('authorization') || '';
   try {
     const p = h.startsWith('Bearer ') ? jwt.verify(h.slice(7), JWT_SECRET) : null;
@@ -101,7 +101,7 @@ export function idempotent() {
     if (!(await kv.setNx(k, JSON.stringify({ pending: true }), 120))) return next(Object.assign(new HttpError(409, 'This request is still being processed.'), { code: 'in_progress' }));
     const json = res.json.bind(res);
     res.json = (body) => {
-      if (res.statusCode < 500 && res.statusCode !== 429) void kv.set(k, JSON.stringify({ status: res.statusCode, body }), 24 * 3600);
+      if (res.statusCode < 500 && res.statusCode !== 429 && body?.code !== 'step_up_required') void kv.set(k, JSON.stringify({ status: res.statusCode, body }), 24 * 3600);
       else void kv.del(k);
       return json(body);
     };

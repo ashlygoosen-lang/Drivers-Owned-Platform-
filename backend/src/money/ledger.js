@@ -57,23 +57,29 @@ export const walletBalance = (userId) => balance(walletAccount(userId));
  * Post a balanced entry. lines: [{ account, dr?, cr? }] in cents.
  * `key` makes the post idempotent: posting the same key twice returns the first entry.
  */
-export function post({ type, memo, lines, meta = {}, key = null, actor = null }) {
+export function post({ type, memo, lines, meta = {}, key = null, actor = null, createdAt }) {
   if (key) {
     cache();
     const existing = byKey.get(key);
     if (existing && db.byId('ledger', existing.id)) return existing;
   }
+  const entry = journal({ type, memo, lines, meta, key, actor });
+  if (createdAt) entry.createdAt = createdAt;
+  const b = cache();
+  db.insert('ledger', entry);
+  add(b, entry);
+  if (key) byKey.set(key, entry);
+  return entry;
+}
+
+export function journal({ type, memo, lines, meta = {}, key = null, actor = null }) {
+  if (lines.some(l => !Number.isSafeInteger(l.dr ?? 0) || !Number.isSafeInteger(l.cr ?? 0))) throw new HttpError(500, 'Invalid journal amount.');
   const clean = lines.filter((l) => (l.dr || 0) !== 0 || (l.cr || 0) !== 0).map((l) => ({ account: l.account, dr: Math.round(l.dr || 0), cr: Math.round(l.cr || 0) }));
   const dr = clean.reduce((s, l) => s + l.dr, 0);
   const cr = clean.reduce((s, l) => s + l.cr, 0);
   if (!clean.length || dr !== cr) throw new HttpError(500, `Unbalanced ledger entry (${type}): ${dr} ≠ ${cr}`);
   if (clean.some((l) => l.dr < 0 || l.cr < 0)) throw new HttpError(500, `Negative ledger line (${type}).`);
-  const b = cache(); // build totals before inserting so the new entry is counted exactly once
-  const entry = { id: id(), key, type, memo, lines: clean, meta, actor, createdAt: now() };
-  db.insert('ledger', entry);
-  add(b, entry);
-  if (key) byKey.set(key, entry);
-  return entry;
+  return { id: id(), key, type, memo, lines: clean, meta, actor, currency: 'ZAR', createdAt: now() };
 }
 
 /** Entries touching an account, newest first, with the signed effect on that account (whole history). */

@@ -26,7 +26,7 @@ export const PTY = {
   userAgent: `DROP-Platform/1.0 (Node.js ${process.version})`,
 };
 
-export const cardsEnabled = () => PTY.mode === 'live' ? Boolean(PTY.terminalId && PTY.password && PTY.localUrl) : PTY.mode === 'sandbox';
+export const cardsEnabled = () => PTY.mode === 'live' ? Boolean(PTY.terminalId && PTY.password && PTY.localUrl.startsWith("https://") && PTY.allowedIps.length) : PTY.mode === 'sandbox';
 export const isSandbox = () => PTY.mode === 'sandbox';
 
 /** In sandbox mode without real credentials, sign with a local test password so the full path is exercised. */
@@ -48,5 +48,5 @@ export function checksumValid(method, values, supplied) {
   if (!key() || typeof supplied !== 'string') return false;
   const expected = checksum(method, values).toLowerCase();
   const got = supplied.trim().toLowerCase();
-  return expected.length === got.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(got));
+  return /^[0-9a-f]+$/.test(got) && expected.length === got.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(got));
 }

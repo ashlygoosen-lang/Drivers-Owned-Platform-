@@ -7,11 +7,11 @@
  *   Trip completed, cash (driver holds cash):  wallet DR fee      fees CR fee
  *   Paid trip cancelled → refund:              escrow DR fare     pool CR fare
  */
-import { db, now } from '../db.js';
-import { post, cents, walletAccount } from './ledger.js';
+import { db, now, id } from '../db.js';
+import { post, journal, cents, walletAccount } from './ledger.js';
 
-export function recordCardPayment(booking, { reference, amountCents, provider }) {
-  post({
+export function recordCardPayment(booking, { reference, amountCents, provider }, build = post) {
+  return build({
     type: 'payment.received', key: `payment:${reference}`,
     memo: `${provider} payment for ${booking.ref}`,
     lines: [{ account: 'pool', dr: amountCents }, { account: 'escrow', cr: amountCents }],
@@ -20,31 +20,48 @@ export function recordCardPayment(booking, { reference, amountCents, provider })
 }
 
 /** Called once when a trip is completed. Idempotent per booking. */
-export function settleTrip(booking) {
-  if (!booking.driverId) return null;
+function tripEntry(booking, build) {
+  if (!booking.driverId || !['Cash','Card','Business account'].includes(booking.payment) ||
+      (booking.payment === 'Card' && booking.paymentStatus !== 'paid')) throw new Error('Ineligible trip settlement');
   const fare = cents(booking.fare);
   const fee = cents(booking.driverServiceFee);
   const earnings = fare - fee;
+  if (!Number.isSafeInteger(earnings) || earnings <= 0 || fee < 0) throw new Error('Invalid trip amounts');
   const wallet = walletAccount(booking.driverId);
-  const meta = { bookingId: booking.id, bookingRef: booking.ref, driverId: booking.driverId, payment: booking.payment };
+  const meta = { fare, fee, earnings, bookingId: booking.id, bookingRef: booking.ref, driverId: booking.driverId, payment: booking.payment };
   let entry;
   if (booking.payment === 'Card' && booking.paymentStatus === 'paid') {
-    entry = post({ type: 'trip.settled', key: `settle:${booking.id}`, memo: `Trip ${booking.ref} completed · card`, meta,
+    entry = build({ type: 'trip.settled', key: `settle:${booking.id}`, memo: `Trip ${booking.ref} completed · card`, meta,
       lines: [{ account: 'escrow', dr: fare }, { account: wallet, cr: earnings }, { account: 'fees', cr: fee }] });
   } else if (booking.payment === 'Business account') {
-    entry = post({ type: 'trip.settled', key: `settle:${booking.id}`, memo: `Trip ${booking.ref} completed · business account`, meta,
+    entry = build({ type: 'trip.settled', key: `settle:${booking.id}`, memo: `Trip ${booking.ref} completed · business account`, meta,
       lines: [{ account: 'receivable:business', dr: fare }, { account: wallet, cr: earnings }, { account: 'fees', cr: fee }] });
   } else {
     // Cash: the driver already holds the full fare, so only the DROP service fee moves.
-    entry = post({ type: 'trip.cash_fee', key: `settle:${booking.id}`, memo: `Trip ${booking.ref} completed · cash (service fee)`, meta,
+    entry = build({ type: 'trip.cash_fee', key: `settle:${booking.id}`, memo: `Trip ${booking.ref} completed · cash (service fee)`, meta,
       lines: [{ account: wallet, dr: fee }, { account: 'fees', cr: fee }] });
   }
+  return entry;
+}
+
+export function settlement(booking) {
+  const entry = tripEntry(booking, journal);
+  const notice = { id: id(), createdAt: now(), userId: booking.driverId, link: 'wallet', read: false,
+    title: 'Trip earnings • ' + booking.ref,
+    body: 'R' + (entry.meta.earnings / 100).toFixed(2) + (booking.payment === 'Cash' ? ' net in cash. Service fee charged to wallet.' : ' credited to wallet.') };
+  return { patch: { settledAt: entry.createdAt, settlementEntryId: entry.id },
+    inserts: [{ bucket: 'ledger', doc: entry }, { bucket: 'notifications', doc: notice }] };
+}
+
+// Only the offline demo seeder uses synchronous posting.
+export function settleTrip(booking) {
+  const entry = tripEntry(booking, post);
   db.update('bookings', booking.id, { settledAt: now(), settlementEntryId: entry.id });
   return entry;
 }
 
-export function recordRefund(booking, { reference, amountCents }) {
-  post({
+export function recordRefund(booking, { reference, amountCents }, build = post) {
+  return build({
     type: 'payment.refunded', key: `refund:${reference}`,
     memo: `Refund for cancelled trip ${booking.ref}`,
     lines: [{ account: 'escrow', dr: amountCents }, { account: 'pool', cr: amountCents }],

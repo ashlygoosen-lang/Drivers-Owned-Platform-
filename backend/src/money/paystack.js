@@ -27,6 +27,10 @@ async function request(method, path, body) {
     throw new HttpError(502, 'The payment service is not reachable. Please try again or choose cash.');
   }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 409 && method === 'POST' && path === '/refund' && body.reference) {
+    const matches = await lookupRefund(body.reference);
+    return matches.find(r => r.reference === body.reference);
+  }
   if (!res.ok || data.status === false) throw new HttpError(502, data.message ? `Payment service: ${data.message}` : 'The payment service returned an error.');
   return data.data;
 }
@@ -42,13 +46,27 @@ export function verify(reference) {
 }
 
 /** Full refund, or a partial one when amountCents is given (e.g. unused days of a monthly plan). */
-export function refund(reference, amountCents) {
-  return request('POST', '/refund', { transaction: reference, ...(amountCents && { amount: amountCents }) });
+export function lookupRefund(reference) {
+  return request('GET', '/refund?reference=' + encodeURIComponent(reference));
+}
+
+export function refund(reference, amountCents, refundRef) {
+  return request('POST', '/refund', { transaction: reference, ...(refundRef && { reference: refundRef }), ...(amountCents && { amount: amountCents }) });
+}
+
+// Partial refunds reuse a deterministic reference across retries and ambiguous timeouts.
+export async function confirmedRefund(transaction, amount, operation) {
+  const reference = 'drop-' + crypto.createHash('sha256').update(operation).digest('hex').slice(0,48);
+  const data = await refund(transaction, amount, reference);
+  if (data?.status !== 'processed' || data.reference !== reference || data.currency !== 'ZAR' ||
+      Number(data.amount) !== amount || (data.transaction?.reference && data.transaction.reference !== transaction))
+    throw new HttpError(502, 'Awaiting provider refund confirmation.');
+  return data;
 }
 
 /** Paystack signs webhooks with HMAC-SHA512 of the raw body using the secret key. */
 export function webhookValid(rawBody, signature) {
   if (!secret() || !signature) return false;
   const expected = crypto.createHmac('sha512', secret()).update(rawBody).digest('hex');
-  return expected.length === signature.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
+  return /^[0-9a-f]{128}$/.test(signature) && expected.length === signature.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
 }

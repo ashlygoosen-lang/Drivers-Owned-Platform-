@@ -52,7 +52,7 @@ export function findPlace(text) {
   const q = norm(text);
   if (!q) return null;
   return PLACES.find((p) => norm(p.name) === q)
-    || PLACES.find((p) => q.includes(norm(p.name)) || norm(p.name).includes(q))
+    || (process.env.NODE_ENV !== "production" && PLACES.find((p) => q.includes(norm(p.name)) || norm(p.name).includes(q)))
     || null;
 }
 
@@ -84,10 +84,10 @@ export function categoriesFor(service) {
   return CATEGORIES[service] || null;
 }
 
-export function quote({ service, category, pickup, destination }) {
+export function quote({ service, category, pickup, destination }, driving) {
   const cats = categoriesFor(service);
   if (!cats) throw Object.assign(new Error('Unknown service.'), { status: 400 });
-  const r = route(pickup, destination);
+  const r = driving || route(pickup, destination);
   // Plan-only categories (minibus) are priced when asked for by name, never offered for on-demand trips.
   const options = Object.entries(cats).filter(([name, t]) => !t.plansOnly || name === category).map(([name, t]) => {
     const fare = Math.max(t.minimum, round(t.base + t.perKm * r.distanceKm + t.perMin * r.durationMin, 5));

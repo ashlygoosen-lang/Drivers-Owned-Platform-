@@ -49,7 +49,7 @@ export async function markTravelPaid(bookingIn, tx) {
     if (b.pendingPaymentReference !== tx.reference || amount !== b.pendingAmountCents || String(tx.currency).toUpperCase() !== 'ZAR') throw Object.assign(new Error('The payment does not match this booking. Please contact support.'), { status: 400 });
     let g = db.byId('travelGroups', b.groupId);
     recordTravelPayment(b, { reference: tx.reference, amountCents: amount });
-    const payments = [...(b.payments || []), { reference: tx.reference, amountCents: amount, kind: b.pendingKind, paidAt: tx.paid_at || now(), last4: tx.authorization?.last4 || '' }];
+    const payments = [...(b.payments || []), { reference: tx.reference, amountCents: amount, kind: b.pendingKind, paidAt: tx.paid_at || now(), last4: /^\d{4}$/.test(tx.authorization?.last4) ? tx.authorization.last4 : '' }];
     const paidCents = payments.reduce((s, p) => s + p.amountCents, 0);
     const first = !PAID_BOOKING.includes(b.status);
     // The hold lapsed while the customer was paying: take the seats again if still free, otherwise refund.
@@ -58,7 +58,7 @@ export async function markTravelPaid(bookingIn, tx) {
       if (!again) {
         const late = db.update('groupBookings', b.id, { payments, paidCents, pendingPaymentReference: null });
         await refundBooking(late, paidCents, 'seats no longer available');
-        tell(b.userId, 'Your group filled up while you were paying', `Sorry: the last seats on ${tripLabel(g)} were taken before your payment completed. We have refunded R${rands(paidCents).toFixed(2)} in full.`);
+        tell(b.userId, 'Your group filled up while you were paying', `Sorry: the last seats on ${tripLabel(g)} were taken before your payment completed. We are refunding R${rands(paidCents).toFixed(2)} in full.`);
         return db.byId('groupBookings', b.id);
       }
       g = again;
@@ -88,8 +88,8 @@ export async function refundBooking(bookingIn, amountCents, reason) {
     const take = Math.min(left, p.amountCents - already);
     if (take <= 0) continue;
     try {
-      await paystack.refund(p.reference, take);
       const key = `${b.id}:${p.reference}:${refunds.length}`;
+      await paystack.confirmedRefund(p.reference, take, 'travel:'+key);
       recordTravelRefund(b, { reference: p.reference, amountCents: take, key });
       refunds.push({ reference: p.reference, amountCents: take, at: now(), reason });
       left -= take;
@@ -99,7 +99,7 @@ export async function refundBooking(bookingIn, amountCents, reason) {
     }
   }
   const refundedCents = refunds.reduce((s, r) => s + r.amountCents, 0);
-  return db.update('groupBookings', b.id, { refunds, refundedCents, refundPendingCents: left > 0 ? left : 0, refundPendingReason: left > 0 ? reason : null });
+  return db.update('groupBookings', b.id, { ...(['refunded','refund_pending'].includes(b.status) && {status:left > 0 ? 'refund_pending' : 'refunded'}), refunds, refundedCents, refundPendingCents: left > 0 ? left : 0, refundPendingReason: left > 0 ? reason : null });
 }
 
 /** Customer (or staff on their behalf) cancels: keep the policy fee, refund the rest, give the seats back. */

@@ -1,3 +1,4 @@
+import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, Share, Switch, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
@@ -12,6 +13,7 @@ export default function Trip() {
   const { on } = useLive();
   const [b, setB] = useState<Booking | null>(null);
   const [error, setError] = useState('');
+  const [paying, setPaying] = useState(false);
   const [share, setShare] = useState(false);
   const [rating, setRating] = useState(5);
   const [feedback, setFeedback] = useState('');
@@ -43,7 +45,16 @@ export default function Trip() {
       <P style={{ marginTop: 8 }}>○ {b.pickup}{'\n'}● {b.destination}</P>
       <P muted>{b.category} · {money(b.fare)} · {b.payment}{b.paymentStatus === 'paid' ? ' · paid' : ''}</P>
     </Card>
-    {b.status === 'awaiting_payment' && <Banner tone="warn" text="Complete the card payment to request a driver." />}
+    {b.status === 'awaiting_payment' && <><Banner tone="warn" text="Complete the card payment to request a driver." />
+      <Button title="Continue secure checkout" busy={paying} onPress={async () => {
+        setPaying(true); setError('');
+        try {
+          const co = await api<{ authorizationUrl: string; reference: string }>(`/payments/bookings/${b.id}/checkout`, { body: {} });
+          await WebBrowser.openBrowserAsync(co.authorizationUrl);
+          await api('/payments/verify/' + encodeURIComponent(co.reference));
+        } catch (e) { setError((e as Error).message); }
+        finally { await load(); setPaying(false); }
+      }} /></>}
     {(active || b.status === 'requested' || b.status === 'completed') && <LiveTripMap bookingId={b.id} viewer="passenger" />}
     {['accepted', 'arriving'].includes(b.status) && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }}><Switch value={share} onValueChange={setShare} accessibilityLabel="Share my location with my driver" /><Text style={[type.body, { flex: 1 }]}>Share my location with my driver until pickup</Text></View>}
     {b.driver && b.comms && <TripChat bookingId={b.id} />}

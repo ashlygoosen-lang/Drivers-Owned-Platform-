@@ -1,3 +1,4 @@
+import { settlement } from './money/settlement.js';
 import { db, now } from './db.js';
 import { invalidate as invalidateDispatch } from './dispatch.js';
 import { HttpError } from './validate.js';
@@ -31,9 +32,10 @@ export async function transition(booking, to, extra = {}, { from, when = {}, not
   const allowed = [].concat(from || Object.keys(TRANSITIONS).filter((s) => TRANSITIONS[s].includes(to)));
   if (!allowed.every((s) => TRANSITIONS[s]?.includes(to))) throw new Error(`Invalid transition list to ${to}`);
   if (!allowed.includes(booking.status)) throw new HttpError(409, 'This trip has already moved on. Please refresh.');
+  const movement = to === 'completed' ? settlement(booking) : {};
   const updated = await db.updateStrict('bookings', booking.id,
-    { ...extra, status: to, history: [...(booking.history || []), { status: to, at: now(), ...(note && { note }) }] },
-    { when: { status: allowed, ...when }, message: to === 'accepted' ? 'Finish your current trip before accepting another.' : 'This trip was just updated. Please refresh.' });
+    { ...extra, ...movement.patch, status: to, history: [...(booking.history || []), { status: to, at: now(), ...(note && { note }) }] },
+    { inserts: movement.inserts, when: { status: allowed, ...when }, message: to === 'accepted' ? 'Finish your current trip before accepting another.' : 'This trip was just updated. Please refresh.' });
   if (!updated) throw new HttpError(409, to === 'accepted' ? 'This request is no longer available.' : 'This trip was just updated by someone else. Please refresh.');
   onTrackingStatus(updated);
   onTripStatus(updated);

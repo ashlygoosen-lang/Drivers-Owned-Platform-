@@ -145,4 +145,4 @@ These are known limits, in priority order.
 * **Turn it on:** add Railway PostgreSQL and Redis, set `DATABASE_URL` and `REDIS_URL`, deploy. On first start the server creates its tables (under an advisory lock, so several servers can start at once) and imports the existing JSON data once. **Take a backup first** (`npm run backup`); the JSON file is not deleted.
 * **Health:** `/api/health` (process is up) and `/api/ready` (store, write queue, connection pool, Redis; 503 while draining — point the load balancer here).
 * **Scale:** raise the replica count on Railway. No code changes are needed.
-* **Rollback:** remove `DATABASE_URL` and `REDIS_URL` to return to single-server file mode. The data written to PostgreSQL in the meantime stays there and is not copied back automatically.
+* **Rollback:** Drain traffic and stop writers. Keep PostgreSQL and Redis connected, roll back to a compatible build and verify balances before reopening. If recovery is required, restore to an isolated database first and reconcile post-backup payments. Never serve a stale JSON copy.

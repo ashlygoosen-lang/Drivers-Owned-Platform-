@@ -66,7 +66,7 @@ The Express server serves the built site and the API from one service.
 3. Variables: `NODE_ENV=production`, `JWT_SECRET`, `FILE_ENCRYPTION_KEY`, `DATA_DIR=/data`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, optional `PASSENGER_VERIFICATION`, optional `DRIVER_SERVICE_FEE_RATE`, `CONTACT_EMAIL`.
 4. Generate a domain. Health check: `/api/health`.
 
-To host the frontend separately, build it with `VITE_API_URL=https://your-api-domain` and set `CORS_ORIGINS` on the API.
+For separate hosting, reverse proxy /api including streaming and cookies through the website origin. Leave VITE_API_URL unset. Follow [financial deployment](docs/DRIVER-FINANCE.md) before upgrading.
 
 ## Motion system
 

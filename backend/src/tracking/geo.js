@@ -44,7 +44,7 @@ export async function locate(address) {
     const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
     const data = await res.json();
     const hit = data.results?.[0];
-    const loc = hit ? { lat: hit.geometry.location.lat, lng: hit.geometry.location.lng, source: 'google', formatted: hit.formatted_address } : null;
+    const loc = hit && !hit.partial_match ? { lat: hit.geometry.location.lat, lng: hit.geometry.location.lng, source: 'google', formatted: hit.formatted_address } : null;
     if (data.status === 'OK' || data.status === 'ZERO_RESULTS') geoCache.set(q.toLowerCase(), loc);
     else console.warn('[drop] geocoding:', data.status, data.error_message || '');
     return loc;

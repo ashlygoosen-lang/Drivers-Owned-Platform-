@@ -1,7 +1,7 @@
 import { db, now } from './db.js';
 import { transition } from './bookingState.js';
 import { notify } from './kyc.js';
-import { settleTrip } from './money/settlement.js';
+import { settlement } from './money/settlement.js';
 import { securityEvent } from './monitor.js';
 
 /**
@@ -31,11 +31,14 @@ export async function reconcile() {
     await refundBooking(b); fixed.refundsRetried++;
   }
   for (const b of db.filter('bookings', (x) => x.status === 'completed' && !x.settledAt && age(x.completedAt || x.createdAt) > 2 * MIN)) {
-    try { settleTrip(b); fixed.settled++; securityEvent('trip_settled_by_reconciliation', { booking: b.ref }, 'medium'); } catch (err) { securityEvent('settlement_failed', { booking: b.ref, error: err.message.slice(0, 120) }, 'high'); }
+    try {
+      const { patch, inserts } = settlement(b);
+      if (!await db.updateStrict('bookings', b.id, patch, { when: { status: 'completed', settledAt: null }, inserts })) continue;
+      fixed.settled++; securityEvent('trip_settled_by_reconciliation', { booking: b.ref }, 'medium'); } catch (err) { securityEvent('settlement_failed', { booking: b.ref, error: err.message.slice(0, 120) }, 'high'); }
   }
   const stuck = db.filter('bookings', (x) => ['accepted', 'arriving', 'in_progress'].includes(x.status) && age((x.history || []).at(-1)?.at || x.createdAt) > 4 * 60 * MIN);
   if (stuck.length) securityEvent('trips_stuck', { count: String(stuck.length), refs: stuck.slice(0, 5).map((s) => s.ref).join(',') }, 'medium');
-  const refundsFailing = db.filter('bookings', (x) => x.paymentStatus === 'refund_pending' && age(x.updatedAt || x.createdAt) > 24 * 60 * MIN);
+  const refundsFailing = db.filter('bookings', (x) => x.paymentStatus === 'refund_pending' && age(x.refundStartedAt || x.updatedAt || x.createdAt) > 24 * 60 * MIN);
   if (refundsFailing.length) securityEvent('refunds_failing', { count: String(refundsFailing.length) }, 'high');
   if (Object.values(fixed).some(Boolean)) securityEvent('reconciliation', Object.fromEntries(Object.entries(fixed).map(([k, v]) => [k, String(v)])));
   return { ...fixed, stuck: stuck.length, at: now() };

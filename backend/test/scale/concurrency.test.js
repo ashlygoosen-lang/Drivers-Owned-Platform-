@@ -82,7 +82,7 @@ test('state machine: a double-tapped "advance" on two servers moves the trip exa
   assert.deepEqual(steps, ['requested', 'accepted', 'arriving', 'in_progress', 'completed'].slice(0, steps.length));
   assert.equal(results.filter((r) => r.status === 200).length, steps.length - 2);
   const settled = await query(DB, "select count(*)::int n from drop_docs where collection='ledger' and data->>'key' like $1", [`%${b.id}%`]);
-  assert.ok(row.s !== 'completed' || settled[0].n >= 1, 'a completed trip is settled exactly once');
+  assert.ok(row.s !== 'completed' || settled[0].n === 1, 'a completed trip is settled exactly once');
 });
 
 test('cross-server: written on one server, read and pushed live on the other', { skip }, async () => {

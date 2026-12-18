@@ -1,4 +1,6 @@
 /** DROP API client. Same-origin by default; set VITE_API_URL when the API runs on another host. */
+if (import.meta.env.PROD && import.meta.env.VITE_API_URL && new URL(import.meta.env.VITE_API_URL, location.href).origin !== location.origin)
+  throw new Error('Proxy /api through the DROP website origin to support secure refresh cookies.');
 export const BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '') + '/api';
 const KEY = 'drop.token';
 import { turnstileSiteKey, turnstileToken } from './turnstile';
@@ -76,7 +78,7 @@ export function refreshSession() {
 const BOT_CHECKED = /^\/(auth\/(login|register)|drivers\/apply|enquiries|bookings)$/;
 
 /** Requests that create trips or move money carry one key per user action (reused on retry), so they run once. */
-const IDEMPOTENT = /^\/(bookings|plans|payments\/(bookings|plans)\/[^/]+\/checkout|wallet\/withdrawals)$/;
+const IDEMPOTENT = /^\/(bookings|plans|travel\/join|payments\/(bookings|plans|travel)\/[^/]+\/checkout|wallet\/withdrawals)$/;
 
 export async function api<T>(path: string, options: { method?: string; body?: unknown; form?: FormData; idempotencyKey?: string } = {}, retried = false): Promise<T> {
   const headers: Record<string, string> = {};
@@ -136,15 +138,17 @@ export const STATUS_LABEL: Record<BookingStatus, string> = {
 };
 
 export interface WalletTx { id: string; type: string; memo: string; amount: number; createdAt: string; meta?: { category?: string; merchant?: string; bookingRef?: string } }
-export interface DropCard { id: string; programme: string; maskedNumber: string; validDate: string; status: 'active' | 'frozen' | 'stopped' | 'lost' | 'stolen' | 'retired'; type: string; issuedAt: string; sandbox: boolean; stopReason: number | null }
+export interface Earnings { today: number; week: number; month: number; lifetime: number; awaiting: number; pending: number; withdrawals: number; spending: number; days: { date: string; amount: number }[] }
+export interface DropCard { network?: string; stages?: string[]; controls?: { atm:boolean; online:boolean; international:boolean; limit:number }; id: string; programme: string; maskedNumber: string; validDate: string; status: 'inactive' | 'active' | 'frozen' | 'stopped' | 'lost' | 'stolen' | 'retired'; type: string; issuedAt: string; sandbox: boolean; stopReason: number | null }
 export interface Withdrawal { id: string; ref: string; amount: number; fee: number; status: 'requested' | 'paid' | 'rejected'; bank: string; masked: string; holder: string; bankReference?: string; reason?: string; createdAt: string; paidAt?: string; driver?: string; userId?: string }
 export interface Wallet {
+  earnings: Earnings; frequency: 'manual' | 'daily' | 'weekly';
   balance: number; pendingWithdrawals: number; transactions: WalletTx[]; declined: { id: string; merchant: string; amount: number; reason: string; createdAt: string }[];
-  card: DropCard | null; cardProgramme: { enabled: boolean; sandbox: boolean; name: string; limits: { perTransaction: number; daily: number; spentToday: number; atm: boolean } };
+  card: DropCard | null; cardProgramme: { products: { code:string; network:string; type:string; funding:string; terms:string; version:string }[]; enabled: boolean; sandbox: boolean; name: string; limits: { perTransaction: number; daily: number; spentToday: number; atm: boolean } };
   bankAccount: { holder: string; bank: string; branchCode: string; accountType: string; masked: string; holdUntil?: string | null } | null;
   withdrawals: Withdrawal[]; rules: { minWithdrawal: number; withdrawalFee: number; cashDebtLimit: number }; banks: string[];
 }
-export interface FinanceOverview { balanced: boolean; pool: number; escrow: number; driverWallets: number; driversInDebt: number; fees: number; cardSettlement: number; payoutsPending: number; businessReceivable: number; cardSpendToday: number; cardTransactionsToday: number; activeCards: number; withdrawalsRequested: number; providers: { paystack: string; paymentology: string; cardsEnabled: boolean }; accounts: { account: string; balance: number }[] }
+export interface FinanceOverview { earnings:Earnings; issued:number; failures:number; declined:number; exceptions:{ref:string;issue:string;at:string}[]; balanced: boolean; pool: number; escrow: number; driverWallets: number; driversInDebt: number; fees: number; cardSettlement: number; payoutsPending: number; businessReceivable: number; cardSpendToday: number; cardTransactionsToday: number; activeCards: number; withdrawalsRequested: number; providers: { paystack: string; paymentology: string; cardsEnabled: boolean }; accounts: { account: string; balance: number }[] }
 
 export interface ChatMessage { id: string; bookingId: string; from: 'me' | 'driver' | 'passenger' | 'system'; senderName: string; kind: 'text' | 'system'; text: string; createdAt: string; readAt: string | null }
 export interface TripCall { id: string; kind: 'audio' | 'video' | 'phone'; status: string; by: 'me' | 'them'; durationSec: number; createdAt: string }

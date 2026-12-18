@@ -1,3 +1,5 @@
+import { withLock } from '../lock.js';
+import { checkout } from '../money/checkout.js';
 import { imageFor } from '../vehicles.js';
 import { Router } from 'express';
 import { db, id, now, nextRef } from '../db.js';
@@ -298,18 +300,19 @@ router.get('/plans/:id/statement.csv', requireAuth, (req, res) => {
 
 /* ---------------- Card payment for a plan (Paystack) ---------------- */
 router.post('/payments/plans/:id/checkout', requireAuth, wrap(async (req, res) => {
+  await withLock('pay:' + req.params.id, async () => {
   if (!paystack.paystackEnabled()) throw bad('Card payments are not available yet.');
   const p = ownPlan(req);
   if (p.paymentStatus === 'paid') throw bad('This plan is already paid.');
   if (p.status !== 'awaiting_payment') throw bad('This plan does not need a card payment.');
-  const reference = `${p.ref}-${Date.now().toString(36)}`;
-  const tx = await paystack.initialize({
+  const reference = p.pendingPaymentReference || `${p.ref}-${Date.now().toString(36)}`;
+  const authorizationUrl = await checkout('plans', p, {
     email: req.user.email, amountCents: cents(p.pricing.total), reference,
     callbackUrl: `${PUBLIC_URL() || `${req.protocol}://${req.get('host')}`}/?payment_ref=${encodeURIComponent(reference)}`,
     metadata: { planId: p.id, planRef: p.ref, userId: req.user.id },
   });
-  db.update('plans', p.id, { pendingPaymentReference: reference });
-  res.json({ authorizationUrl: tx.authorization_url, reference });
+  res.json({ authorizationUrl, reference });
+  }, { ttlMs: 45000 });
 }));
 
 /* ---------------- Drivers ---------------- */

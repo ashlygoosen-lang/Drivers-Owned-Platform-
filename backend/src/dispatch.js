@@ -42,6 +42,7 @@ const cfg = () => ({
 });
 const FRESH_MS = 2 * 60_000; // a driver location older than this doesn't count
 const CELL = 0.05; // grid cell ≈ 5 km, for nearest-driver search without scanning every driver
+export const due = (b, lead = b.planId ? 45 : 15) => !b.scheduledFor || Date.parse(b.scheduledFor) <= Date.now() + lead * 60000;
 const ACTIVE = ['accepted', 'arriving', 'in_progress'];
 
 let plan = { at: 0, offers: new Map(), everyone: new Set(), unlocated: new Set(), open: [] };
@@ -66,7 +67,7 @@ async function build() {
   const open = [];
   const busy = new Set();
   for (const b of db.all('bookings')) {
-    if (b.status === 'requested') open.push(b);
+    if (b.status === 'requested' && due(b)) open.push(b);
     else if (b.driverId && ACTIVE.includes(b.status)) busy.add(b.driverId);
   }
   // Drivers with a monthly-plan trip in the next 75 minutes are kept free for it (no on-demand offers).
@@ -147,7 +148,7 @@ export async function requestsFor(driver, location) {
   const out = [];
   for (const b of p.open) {
     const fresh = db.byId('bookings', b.id);
-    if (!fresh || fresh.status !== 'requested' || !sameWorld(driver, db.byId('users', fresh.userId))) continue;
+    if (!fresh || !due(fresh) || fresh.status !== 'requested' || !sameWorld(driver, db.byId('users', fresh.userId))) continue;
     if (fresh.requiresScholarVetting && !scholarEligibility(driver.id).eligible) continue; // learners: vetted drivers only
     if (!canTake(driver, fresh)) continue;
     if (mine.has(b.id) || p.everyone.has(b.id) || (!located && p.unlocated.has(b.id))) {

@@ -82,7 +82,7 @@ export function createApp() {
   app.use('/api', (req, res, next) => (live.test(req.path) ? next() : general(req, res, next)));
   app.use(['/api/drivers/location', '/api/calls'], limiter('live', 1500, 15));
   app.use(['/api/auth/login', '/api/auth/register'], limiter('auth', 25, 15, { byIp: true, message: 'Too many sign-in attempts from this network. Please wait 15 minutes.' }));
-  app.use(['/api/auth/mfa'], limiter('mfa', 30, 15, { byIp: true }));
+  app.use(['/api/auth/mfa', '/api/auth/step-up'], limiter('mfa', 30, 15, { byIp: true }));
   app.use(['/api/auth/refresh'], limiter('refresh', 120, 15, { byIp: true }));
   app.use(['/api/auth/password'], limiter('password', 10, 15, { byIp: true }));
   app.use(['/api/enquiries', '/api/drivers/apply'], limiter('forms', 15, 15, { byIp: true }));
@@ -94,7 +94,8 @@ export function createApp() {
   // Mobile apps: genuine-app checks on sign-in, booking, payments and withdrawals (ATTESTATION_MODE).
   app.use(['/api/app/attest'], limiter('attest', 60, 15, { byIp: true }));
   app.post(['/api/auth/login', '/api/auth/register', '/api/bookings', '/api/payments/bookings/:id/checkout', '/api/wallet/withdrawals', '/api/wallet/bank-account'], requireIntegrity());
-  app.put('/api/wallet/bank-account', requireIntegrity());
+  app.post(['/api/wallet/card','/api/wallet/card/:action'], requireIntegrity());
+  app.put(['/api/wallet/bank-account','/api/wallet/schedule'], requireIntegrity());
   app.use('/api', attestRouter);
   app.get('/api/security/config', (_req, res) => res.json({ turnstileSiteKey: turnstileOn() ? process.env.TURNSTILE_SITE_KEY || null : null, maintenance: maintenanceOn() }));
   // Admin: tamper check of the audit log, recent security events, maintenance switch.

@@ -23,7 +23,7 @@ export async function startCluster({ databaseUrl, redisUrl, instances = 2, baseP
       env: {
         ...process.env, PORT: String(port), DATABASE_URL: databaseUrl, REDIS_URL: redisUrl, JWT_SECRET: SECRET, DEMO_MODE: 'false',
         PASSENGER_VERIFICATION: 'off', FRONTEND_DIST: '/nonexistent', LOG_REQUESTS: 'off', RATE_LIMIT_API: '1000000', RATE_LIMIT_BOOKINGS: '1000000',
-        NODE_ENV: 'production', PWNED_CHECK: 'off', FILE_ENCRYPTION_KEY: 'scale', DATA_DIR: `/tmp/drop-scale-${port}`, ...env,
+        NODE_ENV: 'test', PWNED_CHECK: 'off', FILE_ENCRYPTION_KEY: 'scale', DATA_DIR: `/tmp/drop-scale-${port}`, ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });

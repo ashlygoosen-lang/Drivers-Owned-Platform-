@@ -21,7 +21,7 @@ const paystack = http.createServer((req, res) => {
     }
     const m = /^\/transaction\/verify\/(.+)$/.exec(req.url);
     if (m) return res.end(JSON.stringify({ status: true, data: charges.get(decodeURIComponent(m[1])) }));
-    if (req.method === 'POST' && req.url === '/refund') { refunds.push(JSON.parse(body)); return res.end(JSON.stringify({ status: true, data: { status: 'pending' } })); }
+    if (req.method === 'POST' && req.url === '/refund') { refunds.push(JSON.parse(body)); return res.end(JSON.stringify({ status: true, data: { ...refunds.at(-1), currency: 'ZAR', status: 'processed' } })); }
     res.statusCode = 404; res.end('{}');
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
+
 import { api, ApiError, Banner, Button, Card, ErrorText, Field, H1, H2, Icon, P, RiskBanner, Screen, Segmented, colors, money, sideArt, CATEGORY_ART, type, useAuth, type Booking, type Quote, type Service } from '@drop/shared';
 
 /** Book a ride, delivery or premium drive: upfront fare, category, payment, confirm. */
@@ -34,13 +34,7 @@ export default function Book() {
   async function confirm() {
     setBusy(true); setError(''); setNeedsVerify(false);
     try {
-      const { booking } = await api<{ booking: Booking }>('/bookings', { body: { service, category, pickup, destination, passengers: 1, parcel, notes, payment } });
-      if (booking.status === 'awaiting_payment') {
-        // Paystack's secure checkout in an in-app browser; the payment is confirmed server-to-server afterwards.
-        const co = await api<{ authorizationUrl: string; reference: string }>(`/payments/bookings/${booking.id}/checkout`, { body: {} });
-        await WebBrowser.openBrowserAsync(co.authorizationUrl, { dismissButtonStyle: 'close', presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET });
-        await api(`/payments/verify/${encodeURIComponent(co.reference)}`).catch(() => undefined);
-      }
+      const { booking } = await api<{ booking: Booking }>('/bookings', { body: { service, category, pickup, destination, passengers: 1, parcel, notes, payment, quotedFare: selected?.fare } });
       setQuote(null); setDestination('');
       router.push(`/trip/${booking.id}`);
     } catch (e) { setError((e as Error).message); setNeedsVerify((e as ApiError).code === 'verification_required'); }
@@ -61,7 +55,7 @@ export default function Book() {
     {service === 'Delivery' && <Field label="What are we delivering?" value={parcel} onChangeText={setParcel} placeholder="e.g. Signed contract, one envelope" />}
     {!quote && <Button title="See fares" icon="pricetag" busy={busy} disabled={pickup.trim().length < 3 || destination.trim().length < 3} onPress={estimate} />}
     {quote && <>
-      <P muted>{quote.distanceKm} km · about {quote.durationMin} min{quote.approximate ? ' · approximate, confirmed by your driver' : ''}</P>
+      <P muted>{quote.distanceKm} km · about {quote.durationMin} min{quote.approximate ? ' · estimated distance' : ''}</P>
       {quote.options.map((o) => <Pressable key={o.category} accessibilityRole="radio" accessibilityState={{ checked: category === o.category }} onPress={() => setCategory(o.category)}>
         <Card style={{ borderWidth: 2, borderColor: category === o.category ? colors.orange : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           {(() => { const a = sideArt(CATEGORY_ART[o.category]); return <Image source={a.image} style={{ width: 72, height: (72 * a.height) / a.width }} accessibilityIgnoresInvertColors />; })()}

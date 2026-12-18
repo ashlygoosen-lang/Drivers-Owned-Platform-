@@ -46,11 +46,13 @@ export const STATUS_LABEL: Record<BookingStatus, string> = {
   awaiting_payment: 'Awaiting payment', requested: 'Finding your driver', accepted: 'Driver assigned', arriving: 'Driver arriving', in_progress: 'On the way', completed: 'Completed', cancelled: 'Cancelled',
 };
 export interface WalletTx { id: string; type: string; memo: string; amount: number; createdAt: string; meta?: { category?: string; merchant?: string; bookingRef?: string } }
-export interface DropCard { id: string; programme: string; maskedNumber: string; validDate: string; status: 'active' | 'frozen' | 'stopped' | 'lost' | 'stolen' | 'retired'; type: string; issuedAt: string; sandbox: boolean; stopReason: number | null }
+export interface Earnings { today: number; week: number; month: number; lifetime: number; awaiting: number; pending: number; withdrawals: number; spending: number; days: { date: string; amount: number }[] }
+export interface DropCard { network?: string; stages?: string[]; controls?: { atm:boolean; online:boolean; international:boolean; limit:number }; id: string; programme: string; maskedNumber: string; validDate: string; status: 'inactive' | 'active' | 'frozen' | 'stopped' | 'lost' | 'stolen' | 'retired'; type: string; issuedAt: string; sandbox: boolean; stopReason: number | null }
 export interface Withdrawal { id: string; ref: string; amount: number; fee: number; status: 'requested' | 'paid' | 'rejected'; bank: string; masked: string; holder: string; bankReference?: string; reason?: string; createdAt: string; paidAt?: string; driver?: string; userId?: string }
 export interface Wallet {
+  earnings: Earnings; frequency: 'manual' | 'daily' | 'weekly';
   balance: number; pendingWithdrawals: number; transactions: WalletTx[]; declined: { id: string; merchant: string; amount: number; reason: string; createdAt: string }[];
-  card: DropCard | null; cardProgramme: { enabled: boolean; sandbox: boolean; name: string; limits: { perTransaction: number; daily: number; spentToday: number; atm: boolean } };
+  card: DropCard | null; cardProgramme: { products: { code:string; network:string; type:string; funding:string; terms:string; version:string }[]; enabled: boolean; sandbox: boolean; name: string; limits: { perTransaction: number; daily: number; spentToday: number; atm: boolean } };
   bankAccount: { holder: string; bank: string; branchCode: string; accountType: string; masked: string; holdUntil?: string | null } | null;
   withdrawals: Withdrawal[]; rules: { minWithdrawal: number; withdrawalFee: number; cashDebtLimit: number }; banks: string[];
 }

@@ -53,7 +53,7 @@ export function useStepUp() {
   /** Resolves true if fn ran now, false if it is waiting for the code (it then runs after the code is accepted). */
   async function guard(fn: () => Promise<unknown>) {
     try { await fn(); return true; } catch (e) {
-      if (!(e instanceof StepUpNeeded)) throw e;
+      if (!(e instanceof StepUpNeeded) && !(e instanceof ApiError && e.code === 'step_up_required')) throw e;
       pending.current = fn; setCode(''); setError(''); setOpen(true);
       return false;
     }
@@ -62,8 +62,8 @@ export function useStepUp() {
     e.preventDefault(); setBusy(true); setError('');
     try {
       await api('/auth/step-up', { body: /^\d{6}$/.test(code.replace(/\s/g, '')) ? { code: code.replace(/\s/g, '') } : { recoveryCode: code } });
-      setOpen(false);
       await pending.current?.();
+      pending.current = null; setOpen(false);
     } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
   const dialog = open ? createPortal(<div className="fixed inset-0 z-[90] flex items-center justify-center bg-navy/70 p-4 backdrop-blur-sm" role="alertdialog" aria-modal="true" aria-labelledby="stepup-title" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } }}>

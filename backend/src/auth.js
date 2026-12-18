@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { JWT_SECRET } from './config.js';
@@ -18,7 +19,7 @@ export const checkPassword = (pw, hash) => bcrypt.compare(pw, hash);
 // lets an incident responder end every session platform-wide by changing one variable.
 const ACCESS_MIN = () => Number(process.env.ACCESS_TOKEN_MINUTES || 15);
 export const sessionEpoch = () => String(process.env.SESSION_EPOCH || '1');
-export const signToken = (user) => jwt.sign({ sub: user.id, role: user.role, tv: user.tokenVersion || 0, ep: sessionEpoch(), typ: 'session' }, JWT_SECRET, { expiresIn: `${ACCESS_MIN()}m` });
+export const signToken = (user) => jwt.sign({ jti: randomUUID(), sub: user.id, role: user.role, tv: user.tokenVersion || 0, ep: sessionEpoch(), typ: 'session' }, JWT_SECRET, { expiresIn: `${ACCESS_MIN()}m` });
 /** Short-lived token for a pending second sign-in step (MFA). Not accepted as a session. */
 export const signStepToken = (user, step) => jwt.sign({ sub: user.id, tv: user.tokenVersion || 0, typ: step }, JWT_SECRET, { expiresIn: '5m' });
 export function readStepToken(token, step) {
