@@ -12,7 +12,7 @@ function CardFace({ card, programme }: { card: DropCard; programme: string }) {
     <svg className="absolute inset-0 h-full w-full" viewBox="0 0 340 214" preserveAspectRatio="none" aria-hidden="true"><path d="M-10 190 C 90 190 130 120 210 120 S 320 70 360 40" fill="none" stroke="#FF6B00" strokeWidth="3" opacity={frozen ? 0.4 : 0.9} /></svg>
     <div className="relative flex h-full flex-col justify-between">
       <div className="flex items-start justify-between"><img src="/brand/drop-logo-horizontal-dark.svg" alt="DROP" className="h-7" /><span className="text-[11px] font-semibold uppercase tracking-wider text-white/70">{card.network} · {card.type}</span></div>
-      <div><p className="font-mono text-lg tracking-[3px]">{card.maskedNumber}</p><div className="mt-2 flex items-end justify-between text-[11px] text-white/70"><span>{programme}</span><span>VALID {card.validDate}</span></div></div>
+      <div><p className="font-mono text-sm sm:text-lg sm:tracking-[3px]">{card.maskedNumber}</p><div className="mt-2 flex items-end justify-between text-[11px] text-white/70"><span>{programme}</span><span>VALID {card.validDate}</span></div></div>
     </div>
     {frozen && <span className="absolute right-4 top-12 rounded-full bg-white px-3 py-1 text-[11px] font-bold uppercase text-navy">{card.status === 'frozen' ? 'Frozen' : card.status}</span>}
   </div>;
@@ -43,13 +43,13 @@ export function WalletPanel({ notify }: { notify: Notify }) {
         <p className="text-[12px] font-bold uppercase tracking-[1.6px] text-orange">DROP wallet</p>
         <p className={`mt-2 font-display text-5xl font-extrabold tracking-tight ${w.balance < 0 ? 'text-[#ff9b9b]' : ''}`}>{money(w.balance)}</p>
         <p className="mt-2 text-sm text-[#c9d3e3]">{w.balance < 0 ? `You owe DROP service fees from cash trips. Card and business trips top this up automatically. Limit: ${money(w.rules.cashDebtLimit)}.` : 'Earnings from completed trips land here. Spend with your DROP card or withdraw to your bank.'}{w.pendingWithdrawals > 0 && ` ${money(w.pendingWithdrawals)} is on its way to your bank.`}</p>
-        <div className="mt-5 grid grid-cols-3 gap-3 text-[13px]"><div><span className="block text-[#8fa0b8]">Card limit / purchase</span><b>{money(w.cardProgramme.limits.perTransaction)}</b></div><div><span className="block text-[#8fa0b8]">Daily card limit</span><b>{money(w.cardProgramme.limits.daily)}</b></div><div><span className="block text-[#8fa0b8]">Spent today</span><b>{money(w.cardProgramme.limits.spentToday)}</b></div></div>
+        <div className="mt-5 grid min-[400px]:grid-cols-3 gap-3 text-[13px]"><div><span className="block text-[#8fa0b8]">Card limit / purchase</span><b>{money(w.cardProgramme.limits.perTransaction)}</b></div><div><span className="block text-[#8fa0b8]">Daily card limit</span><b>{money(w.cardProgramme.limits.daily)}</b></div><div><span className="block text-[#8fa0b8]">Spent today</span><b>{money(w.cardProgramme.limits.spentToday)}</b></div></div>
       </div>
       <div className="rounded-2xl border border-[#e3e8ef] p-5">
         <h4 className="font-display font-extrabold">Withdraw to bank</h4>
         {!verified ? <p className="mt-2 text-sm text-[#5b6b82]">Complete your verification to withdraw.</p> : !w.bankAccount ? <p className="mt-2 text-sm text-[#5b6b82]">Add your bank account below to withdraw.</p> : <>
           <p className="mt-1 text-[13px] text-[#5b6b82]">To {w.bankAccount.bank} {w.bankAccount.masked}. Paid by EFT, usually within 1 working day.{w.rules.withdrawalFee > 0 && ` Fee ${money(w.rules.withdrawalFee)}.`}</p>
-          <div className="mt-3 flex gap-2"><input className={input} type="number" inputMode="decimal" min={w.rules.minWithdrawal} max={maxOut} step="0.01" placeholder={`R ${w.rules.minWithdrawal} – ${maxOut.toFixed(2)}`} value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Withdrawal amount" /><button className={`${button} shrink-0`} disabled={!!busy || !amount} onClick={() => act('wd', () => api('/wallet/withdrawals', { body: { amount: Number(amount) } }).then(() => setAmount('')), 'Withdrawal requested.')}>{busy === 'wd' ? <Spinner /> : 'Withdraw'}</button></div>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row"><input className={input} type="number" inputMode="decimal" min={w.rules.minWithdrawal} max={maxOut} step="0.01" placeholder={`R ${w.rules.minWithdrawal} – ${maxOut.toFixed(2)}`} value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Withdrawal amount" /><button className={`${button} shrink-0`} disabled={!!busy || !amount} onClick={() => act('wd', () => api('/wallet/withdrawals', { body: { amount: Number(amount) } }).then(() => setAmount('')), 'Withdrawal requested.')}>{busy === 'wd' ? <Spinner /> : 'Withdraw'}</button></div>
           <button className="mt-2 text-[12px] font-semibold underline" onClick={() => setAmount(maxOut.toFixed(2))}>Withdraw everything ({money(maxOut)})</button>
         </>}
       </div>

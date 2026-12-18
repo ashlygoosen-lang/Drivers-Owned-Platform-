@@ -10,7 +10,7 @@ export function Earnings({ wallet }: { wallet: Wallet }) {
   return <section className="grid gap-5 rounded-2xl border border-[#e3e8ef] p-5">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-display text-xl font-bold">Net earnings</h3>
       <span className="text-xs text-slate-600">ZAR · Johannesburg time · Includes cash kept</span></div>
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{tiles.map(([label,value]) =>
+    <div className="grid min-[360px]:grid-cols-2 gap-3 sm:grid-cols-4">{tiles.map(([label,value]) =>
       <div key={label} className="rounded-xl bg-grey p-3"><p className="text-xs text-slate-600">{label}</p>
         <b className="mt-1 block break-words text-base tabular-nums sm:text-lg">{money(value)}</b></div>)}</div>
     <div className="grid grid-cols-7 gap-1 text-center text-xs" aria-label="Last seven days">
@@ -18,7 +18,7 @@ export function Earnings({ wallet }: { wallet: Wallet }) {
         <div className="flex h-24 items-end justify-center border-b border-slate-200">
           <div className={`w-2/3 rounded-t-md motion-safe:transition-all ` + (i===6 ? 'bg-orange' : 'bg-navy')}
             style={{height: Math.max(2,100*d.amount/peak)+'%'}} /></div>
-        <p className="mt-2">{new Date(d.date+'T12:00:00Z').toLocaleDateString('en-ZA',{weekday:'short',timeZone:'Africa/Johannesburg'})}</p>
+        <p className="mt-2">{new Date(d.date+'T12:00:00Z').toLocaleDateString('en-ZA',{weekday:'narrow',timeZone:'Africa/Johannesburg'})}</p>
         <span className="break-words text-[10px] text-slate-600">{money(d.amount)}</span>
       </div>)}
     </div>
@@ -51,9 +51,9 @@ export function Statements({ wallet }: { wallet: Wallet }) {
     return () => { current = false; };
   }, [month,latest]);
   const shown = rows.filter(t => t.type.startsWith(filter) && [t.id,t.type,t.memo].join(' ').toLowerCase().includes(query.toLowerCase()));
-  return <div className="grid gap-3">
-    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-      <input className={input} aria-label="Month" type="month" value={month} onChange={e=>setMonth(e.target.value)}/>
+  return <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <input className={input+" min-w-0 max-w-full"} aria-label="Month" type="month" value={month} onChange={e=>setMonth(e.target.value)}/>
       <input className={input} aria-label="Search transactions" placeholder="Search transactions" value={query} onChange={e=>setQuery(e.target.value)}/>
       <select className={input} aria-label="Activity type" value={filter} onChange={e=>setFilter(e.target.value)}>
         <option value="">All activity</option><option value="trip.">Trip earnings</option><option value="withdrawal.">Withdrawals</option>
